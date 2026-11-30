@@ -10,8 +10,11 @@ Usage:
   validate.py <file.ttl> [--namespace <prefix> <uri>] [--check-labels] [--check-ranges]
               [--check-orphans]
 
+The file is the root of an owl:imports closure: the checks read the root and every local file
+it imports, transitively, as one graph, and --changed-since diffs each of those files.
+
 Always:
-  - Parses the TTL and reports triple count (exit 1 on parse error)
+  - Parses the TTL and its imports and reports triple count (exit 1 on parse error)
   - Detects untyped named individuals (non-external subjects with no rdf:type)
   - Detects undeclared internal targets in rdfs:domain, rdfs:range, rdfs:subClassOf
   - Detects undeclared IRIs used inside OWL axioms (restrictions, lists) — typos that
@@ -341,27 +344,30 @@ def contains_run(words: list[str], run: list[str]) -> bool:
     return any(words[i : i + len(run)] == run for i in range(len(words) - len(run) + 1))
 
 
-def changed_terms(path: str, ref: str, g: rdflib.Graph) -> set:
-    """The subjects whose statements contain a line that `git diff REF` adds or changes; a
-    deletion counts as a change of the line after it."""
-    file = Path(path).resolve()
-    diff = subprocess.run(
-        ["git", "-C", str(file.parent), "diff", "-U0", ref, "--", file.name],
-        capture_output=True,
-        text=True,
-    )
-    if diff.returncode != 0:
-        sys.exit(f"Error: git diff {ref} failed: {diff.stderr.strip()}")
-    lines = set()
-    for m in re.finditer(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", diff.stdout, re.M):
-        start, count = int(m.group(1)), int(m.group(2) or 1)
-        lines.update(range(start, start + max(count, 1)))
-    index = locate.statements_by_uri(g, locate.scan(file.read_text(encoding="utf-8")))
-    return {
-        uri
-        for uri, statements in index.items()
-        if any(s.start <= line <= s.end for s in statements for line in lines)
-    }
+def changed_terms(paths: list[Path], ref: str, g: rdflib.Graph) -> set:
+    """The subjects whose statements contain a line that `git diff REF` adds or changes, in
+    every file of the closure; a deletion counts as a change of the line after it."""
+    changed = set()
+    for path in paths:
+        file = Path(path).resolve()
+        diff = subprocess.run(
+            ["git", "-C", str(file.parent), "diff", "-U0", ref, "--", file.name],
+            capture_output=True,
+            text=True,
+        )
+        if diff.returncode != 0:
+            sys.exit(f"Error: git diff {ref} failed: {diff.stderr.strip()}")
+        lines = set()
+        for m in re.finditer(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", diff.stdout, re.M):
+            start, count = int(m.group(1)), int(m.group(2) or 1)
+            lines.update(range(start, start + max(count, 1)))
+        index = locate.statements_by_uri(g, locate.scan(file.read_text(encoding="utf-8")))
+        changed |= {
+            uri
+            for uri, statements in index.items()
+            if any(s.start <= line <= s.end for s in statements for line in lines)
+        }
+    return changed
 
 
 def check_naming(g: rdflib.Graph, args, words: dict, only) -> tuple[int, int]:
@@ -512,20 +518,21 @@ def check_naming(g: rdflib.Graph, args, words: dict, only) -> tuple[int, int]:
 def main():
     args = parse_args()
     print(f"Parsing {args.path} ...")
-    g = rdflib.Graph()
     try:
-        g.parse(args.path, format="turtle")
-    except Exception as e:
-        print(f"❌ Parse error: {e}")
+        g, paths = locate.closure.load(args.path)
+    except locate.closure.ClosureError as e:
+        print(f"❌ {e}")
         sys.exit(1)
 
+    if len(paths) > 1:
+        print("Files: " + ", ".join(str(p) for p in paths))
     print(f"OK: {len(g)} triples\n")
     print("Checking:")
     warnings = check(g, args)
     errors = 0
 
     if args.check_names or args.check_wording or args.check_header:
-        only = changed_terms(args.path, args.changed_since, g) if args.changed_since else None
+        only = changed_terms(paths, args.changed_since, g) if args.changed_since else None
         naming_errors, naming_warnings = check_naming(g, args, load_words(args), only)
         errors += naming_errors
         warnings += naming_warnings

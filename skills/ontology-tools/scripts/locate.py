@@ -14,9 +14,14 @@ Usage:
   locate.py where   <file.ttl> <term> [<term>...]  each term's line range and section
   locate.py text    <file.ttl> <regex> [--prop P]  terms with a literal that matches (case-
                                                    insensitive), with the matching snippet
-  locate.py anchor  <file.ttl> --type T [--prefix P] [--section S]
+  locate.py anchor  <file.ttl> --type T [--prefix P] [--section S] [--file F]
                                                    the last term of type T (and prefix P, in
                                                    section S): the line to insert a new one after
+
+The file is the root of an owl:imports closure: outline, where, text and anchor read the root
+and every local file it imports, transitively, and print a file's path in front of its lines
+when the closure has more than one file. header reads the root only. anchor inserts into the
+file --file names, else the first file with a section that matches --section, else the root.
 
 A term is a qname (wash:Payment), a full IRI, or a ttl://file.ttl/prefix:Name reference.
 A section starts at a banner (a comment line of ═ or = characters) followed by a comment line
@@ -32,6 +37,10 @@ from pathlib import Path
 
 import rdflib
 from rdflib import RDF
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import closure  # noqa: E402
 
 BANNER = re.compile(r"^#\s*[═=]{10,}\s*$")
 
@@ -145,18 +154,31 @@ def section_of(secs: list[Section], line: int) -> str:
     return "?"
 
 
-def load(path: str):
-    p = Path(path)
-    if not p.exists():
-        sys.exit(f"Error: file not found: {path}")
-    text = p.read_text(encoding="utf-8")
-    g = rdflib.Graph()
-    try:
-        g.parse(p, format="turtle")
-    except Exception as e:  # noqa: BLE001
-        sys.exit(f"Error: parse failed: {e}")
+@dataclass
+class File:
+    path: Path
+    text: str
+    lines: list[str]
+    statements: list[Statement]
+    sections: list[Section]
+
+
+def read(path) -> File:
+    text = Path(path).read_text(encoding="utf-8")
     statements = scan(text)
-    return text, text.splitlines(), g, statements, sections(text.splitlines(), statements)
+    return File(Path(path), text, text.splitlines(), statements, sections(text.splitlines(), statements))
+
+
+def load(path: str) -> tuple[rdflib.Graph, list[File]]:
+    """The merged graph of the file's owl:imports closure and each file of it, the root first."""
+    g, paths = closure.load_or_exit(path)
+    return g, [read(p) for p in paths]
+
+
+def span(f: File, s: Statement, files: list[File]) -> str:
+    """`lines 20-24`, with the file's path in front when the closure has more than one file."""
+    lines = f"lines {s.start}-{s.end}"
+    return f"{f.path} {lines}" if len(files) > 1 else lines
 
 
 def qname(g, uri) -> str:
@@ -194,7 +216,16 @@ def statements_by_uri(g, statements):
 
 
 def cmd_header(args):
-    text, lines, g, statements, secs = load(args.file)
+    # The root alone: the header of an imported file is that file's own.
+    if not Path(args.file).is_file():
+        sys.exit(f"Error: file not found: {args.file}")
+    root = read(args.file)
+    lines, statements, secs = root.lines, root.statements, root.sections
+    g = rdflib.Graph()
+    try:
+        closure.parse(g, root.path)
+    except closure.ClosureError as e:
+        sys.exit(f"Error: {e}")
     for s in statements:
         if is_directive(s):
             print(f"{s.start}: {lines[s.start - 1].strip()}")
@@ -225,14 +256,26 @@ def cmd_header(args):
 
 
 def cmd_outline(args):
-    _, _, _, _, secs = load(args.file)
-    for sec in secs:
-        print(f"lines {sec.start}-{sec.end}, {len(sec.statements)} terms: {sec.title}")
+    _, files = load(args.file)
+    for f in files:
+        if len(files) > 1:
+            print(f"{f.path}:")
+        for sec in f.sections:
+            print(f"lines {sec.start}-{sec.end}, {len(sec.statements)} terms: {sec.title}")
+
+
+def index_of(g, files: list[File]) -> dict:
+    """Each subject IRI: its (file, statement) pairs, over every file of the closure."""
+    index = {}
+    for f in files:
+        for uri, found in statements_by_uri(g, f.statements).items():
+            index.setdefault(uri, []).extend((f, s) for s in found)
+    return index
 
 
 def cmd_where(args):
-    _, _, g, statements, secs = load(args.file)
-    index = statements_by_uri(g, statements)
+    g, files = load(args.file)
+    index = index_of(g, files)
     missing = 0
     for term in args.terms:
         uri = expand(g, term)
@@ -241,14 +284,14 @@ def cmd_where(args):
             print(f"{term}: not the subject of any statement")
             missing += 1
             continue
-        for s in found:
-            print(f"{qname(g, uri)}: lines {s.start}-{s.end}  [{section_of(secs, s.start)}]")
+        for f, s in found:
+            print(f"{qname(g, uri)}: {span(f, s, files)}  [{section_of(f.sections, s.start)}]")
     sys.exit(1 if missing else 0)
 
 
 def cmd_text(args):
-    _, _, g, statements, secs = load(args.file)
-    index = statements_by_uri(g, statements)
+    g, files = load(args.file)
+    index = index_of(g, files)
     pattern = re.compile(args.regex, re.IGNORECASE)
     prop = expand(g, args.prop) if args.prop else None
     hits = 0
@@ -259,9 +302,12 @@ def cmd_text(args):
             value = str(o)
             a, b = max(0, m.start() - 80), min(len(value), m.end() + 80)
             where = index.get(s, [])
-            span = f"{where[0].start}-{where[0].end}" if where else "?"
-            section = section_of(secs, where[0].start) if where else "?"
-            print(f"{qname(g, s)}  {qname(g, p)}  lines {span}  [{section}]")
+            if where:
+                f, st = where[0]
+                position = f"{span(f, st, files)}  [{section_of(f.sections, st.start)}]"
+            else:
+                position = "lines ?  [?]"
+            print(f"{qname(g, s)}  {qname(g, p)}  {position}")
             print(f"    …{value[a:b]}…")
             hits += 1
             break
@@ -269,9 +315,26 @@ def cmd_text(args):
         print(f"No literal matching {args.regex!r}")
 
 
+def anchor_file(args, files: list[File]) -> File:
+    """--file (a path or a file name); else the first file with a section that matches
+    --section; else the root."""
+    if args.file_choice:
+        wanted = Path(args.file_choice)
+        for f in files:
+            if f.path.resolve() == wanted.resolve() or f.path.name == args.file_choice:
+                return f
+        sys.exit(f"Error: {args.file_choice} is not a file of the closure: " + ", ".join(str(f.path) for f in files))
+    if args.section:
+        for f in files:
+            if any(args.section.lower() in sec.title.lower() for sec in f.sections):
+                return f
+    return files[0]
+
+
 def cmd_anchor(args):
-    _, lines, g, statements, secs = load(args.file)
-    index = statements_by_uri(g, statements)
+    g, files = load(args.file)
+    f = anchor_file(args, files)
+    index = statements_by_uri(g, f.statements)
     rdf_type = expand(g, args.type)
     candidates = []
     for uri in g.subjects(RDF.type, rdf_type):
@@ -279,14 +342,15 @@ def cmd_anchor(args):
         if args.prefix and not q.startswith(args.prefix + ":"):
             continue
         for s in index.get(uri, []):
-            sec = section_of(secs, s.start)
+            sec = section_of(f.sections, s.start)
             if args.section and args.section.lower() not in sec.lower():
                 continue
             candidates.append((s.end, s.start, q, sec))
     if not candidates:
         sys.exit("No term matches; widen --prefix or --section, or read `outline`.")
     end, start, q, sec = max(candidates)
-    print(f"last match: {q}, lines {start}-{end}  [{sec}]")
+    where = f"{f.path} " if len(files) > 1 else ""
+    print(f"last match: {q}, {where}lines {start}-{end}  [{sec}]")
     print(f"insert after line {end}")
 
 
@@ -307,6 +371,7 @@ def main():
     a.add_argument("--type", required=True)
     a.add_argument("--prefix")
     a.add_argument("--section", help="a part of the section title, case-insensitive")
+    a.add_argument("--file", dest="file_choice", help="the file of the closure to insert into (a path or a file name)")
     args = parser.parse_args()
     {"header": cmd_header, "outline": cmd_outline, "where": cmd_where, "text": cmd_text, "anchor": cmd_anchor}[args.command](args)
 

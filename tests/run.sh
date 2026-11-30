@@ -221,6 +221,38 @@ uv run "$scripts/rename.py" "$tmp/rename.ttl" ex:RefundOrder ex:Dry --dry-run >/
 [ "$before" = "$(cat "$tmp/rename.ttl")" ] && pass "--dry-run writes nothing" || fail "--dry-run writes nothing"
 rm -rf "$tmp"
 
+echo "owl:imports closure (root.ttl imports a.ttl, which imports b.ttl):"
+split="$here/fixtures/split"
+out="$(uv run "$scripts/validate.py" "$split/root.ttl" --check-names 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && pass "validate.py exits 0 on the closure" || fail "validate.py exits 0 on the closure — got $rc: $out"
+expect_line "b.ttl" "$out"                                   # the files of the closure
+expect_absent "Undeclared" "$out"                            # ex:Root, used in a.ttl, is in root.ttl
+out="$(uv run "$scripts/lookup.py" ttl://root.ttl/ex:Leaf --base-dir "$split" 2>&1)"
+expect_line "rdfs:label  'leaf'" "$out"                      # a term of b.ttl through the root
+out="$(uv run "$scripts/lookup.py" ex:Leaf --base-dir "$split" 2>&1)"
+expect_line "rdfs:label  'leaf'" "$out"                      # the one TTL no other imports
+out="$(uv run "$scripts/list.py" "$split/root.ttl" leaf 2>&1)"
+expect_line "ttl://root.ttl/ex:Leaf" "$out"
+out="$(uv run "$scripts/locate.py" where "$split/root.ttl" ex:Leaf 2>&1)"
+expect_line "b.ttl lines 10-14  [PART B]" "$out"
+out="$(uv run "$scripts/locate.py" outline "$split/root.ttl" 2>&1)"
+expect_line "a.ttl:" "$out"
+out="$(uv run "$scripts/locate.py" anchor "$split/root.ttl" --type owl:Class --file b.ttl 2>&1)"
+expect_line "insert after line 14" "$out"
+out="$(uv run "$scripts/ttl2mermaid.py" "$split/root.ttl" --root ex:Root 2>/dev/null)"
+expect_line "Leaf" "$out"
+tmp="$(mktemp -d)"
+cp "$split"/*.ttl "$tmp"/
+out="$(uv run "$scripts/rename.py" "$tmp/root.ttl" ex:Leaf ex:Tip --label "tip" 2>&1)"
+expect_line "b.ttl: 1" "$out"                                # its subject
+expect_line "a.ttl: 1" "$out"                                # the comment of ex:Child names it
+expect_line 'rdfs:label   "tip"' "$(cat "$tmp/b.ttl")"
+printf '%s\n' '@prefix owl: <http://www.w3.org/2002/07/owl#> .' '<https://example.org/x> a owl:Ontology ; owl:imports <missing.ttl> .' > "$tmp/broken.ttl"
+out="$(uv run "$scripts/validate.py" "$tmp/broken.ttl" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && pass "a missing import exits 1" || fail "a missing import exits 1 — got $rc"
+expect_line "imported file not found" "$out"
+rm -rf "$tmp"
+
 echo
 if [ "$failures" -eq 0 ]; then
     echo "all checks pass"

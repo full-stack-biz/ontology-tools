@@ -22,15 +22,23 @@ the class it is typed with.
 The whole file in one diagram is unreadable, so scope it with --root or
 --prefix. Every term the scope excludes is reported on stderr, because a diagram
 that drops a term without saying so reads as the whole domain.
+
+The file is the root of an owl:imports closure: the diagram reads the root and every local
+file it imports, transitively.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from rdflib import OWL, RDF, RDFS, Graph, URIRef
 from rdflib.term import Node
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import closure  # noqa: E402
 
 # Individuals of these classes are excluded unless --individuals is given: the
 # invariants and the vendor facts outnumber the classes and connect to nothing.
@@ -248,8 +256,7 @@ def main() -> None:
     parser.add_argument("--individuals", action="store_true", help="draw named individuals")
     args = parser.parse_args()
 
-    graph = Graph()
-    graph.parse(args.file, format="turtle")
+    graph, _paths = closure.load_or_exit(args.file)
 
     scope = classes_in_scope(graph, args.root, args.prefix)
     print("\n".join(render(graph, scope, args.individuals)))

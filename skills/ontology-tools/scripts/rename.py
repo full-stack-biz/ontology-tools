@@ -16,8 +16,10 @@ Usage:
                  walked, without .git and the TTL file itself. Repeatable.
   --dry-run      print what would change, write nothing
 
-The new name must not be written anywhere in the file. After the write the file is parsed
-again; a failed parse restores it. The output lists each changed file with its count, then
+The TTL is the root of an owl:imports closure: the rename covers the root and every local
+file it imports, transitively, and --cite never rewrites one of them twice. The new name must
+not be written in any file of the closure. After the write the closure is parsed again; a
+failed parse restores every file the rename changed. The output lists each changed file with its count, then
 the other terms whose statements name the term: their lines changed, so a check run with
 --changed-since reads them next.
 
@@ -53,12 +55,12 @@ def relabel(text: str, statement, label: str) -> str:
     return "".join(lines[: statement.start - 1]) + block + "".join(lines[statement.end :])
 
 
-def cited_files(paths: list[str], ttl: Path):
+def cited_files(paths: list[str], closure_paths: set[Path]):
     for raw in paths:
         p = Path(raw)
         candidates = p.rglob("*") if p.is_dir() else [p]
         for f in candidates:
-            if f.is_file() and ".git" not in f.parts and f.resolve() != ttl.resolve():
+            if f.is_file() and ".git" not in f.parts and f.resolve() not in closure_paths:
                 yield f
 
 
@@ -73,25 +75,33 @@ def main():
     args = ap.parse_args()
 
     ttl = Path(args.file)
-    text, _lines, g, statements, _secs = locate.load(args.file)
+    # Every file of the owl:imports closure of the TTL; one file when it imports none.
+    g, files = locate.load(args.file)
     old_uri, new_uri = locate.expand(g, args.old), locate.expand(g, args.new)
     old_q, new_q = locate.qname(g, old_uri), locate.qname(g, new_uri)
 
-    own = locate.statements_by_uri(g, statements).get(old_uri)
+    own = locate.index_of(g, files).get(old_uri)
     if not own:
-        sys.exit(f"Error: {old_q} is not the subject of a statement in {ttl}")
-    if token(new_q).search(text) or (new_uri, None, None) in g or (None, None, new_uri) in g:
-        sys.exit(f"Error: {new_q} is already written in {ttl}")
+        sys.exit(f"Error: {old_q} is not the subject of a statement in {ttl} or a file it imports")
+    used = [f.path for f in files if token(new_q).search(f.text)]
+    if used or (new_uri, None, None) in g or (None, None, new_uri) in g:
+        sys.exit(f"Error: {new_q} is already written in {used[0] if used else ttl}")
 
-    original = text
-    old_token = token(old_q)
-    if args.label is not None:
-        text = relabel(text, own[0], args.label)
-    renamed, count = old_token.subn(new_q, text)
-    changes = [(ttl, count)]
+    old_token, new_token = token(old_q), token(new_q)
+    owner, statement = own[0]
+    renamed = {}  # path -> (original, new text)
+    changes = []
+    for f in files:
+        text = relabel(f.text, statement, args.label) if args.label is not None and f is owner else f.text
+        new_text, count = old_token.subn(new_q, text)
+        if f is files[0] or new_text != f.text:
+            changes.append((f.path, count))
+        if new_text != f.text:
+            renamed[f.path] = (f.text, new_text)
 
+    closure_paths = {f.path.resolve() for f in files}
     cites = []
-    for f in cited_files(args.cite, ttl):
+    for f in cited_files(args.cite, closure_paths):
         try:
             body = f.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
@@ -101,31 +111,33 @@ def main():
             cites.append((f, new_body))
             changes.append((f, n))
 
-    lines = renamed.splitlines(keepends=True)
-    new_token = token(new_q)
-    namers = sorted(
-        {
+    namers = set()
+    for _original, new_text in renamed.values():
+        lines = new_text.splitlines(keepends=True)
+        namers |= {
             s.subject
-            for s in locate.scan(renamed)
+            for s in locate.scan(new_text)
             if not locate.is_directive(s)
+            and not s.subject.startswith("[")
             and s.subject != new_q
             and new_token.search("".join(lines[s.start - 1 : s.end]))
         }
-    )
 
     for f, n in changes:
         print(f"{f}: {n}")
     if namers:
-        print("named by: " + ", ".join(namers))
+        print("named by: " + ", ".join(sorted(namers)))
     if args.dry_run:
         return
 
-    ttl.write_text(renamed, encoding="utf-8")
+    for path, (_original, new_text) in renamed.items():
+        path.write_text(new_text, encoding="utf-8")
     try:
-        rdflib.Graph().parse(ttl, format="turtle")
-    except Exception as e:  # noqa: BLE001
-        ttl.write_text(original, encoding="utf-8")
-        sys.exit(f"Error: {ttl} does not parse after the rename, restored: {e}")
+        locate.closure.load(ttl)
+    except locate.closure.ClosureError as e:
+        for path, (original, _new_text) in renamed.items():
+            path.write_text(original, encoding="utf-8")
+        sys.exit(f"Error: the closure does not parse after the rename, restored: {e}")
     for f, body in cites:
         f.write_text(body, encoding="utf-8")
 

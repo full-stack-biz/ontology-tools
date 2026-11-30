@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-11-30
+
+### Added
+- `scripts/closure.py`: loads a Turtle file and, transitively, every `owl:imports` target that is a local file (a relative IRI resolves against the importing file) into one graph; an `http:` import is not fetched and prints a note; a missing file and a parse error name the file (and the line)
+- `locate.py anchor --file F`: the file of the closure a new term goes into
+- `tests/fixtures/split/` (a root that imports a file that imports another) and `tests/run.sh` cases for each script on it
+- `SKILL.md` and `README.md`: "An Ontology Split into Files (owl:imports)"
+
+### Changed
+- `validate.py`, `lookup.py`, `list.py`, `ttl2mermaid.py`, `locate.py` and `rename.py` read the `owl:imports` closure of the file they are given; a file with no `owl:imports` gives the same result as before
+- `validate.py` lists the files of a closure of more than one file; `--changed-since` diffs every file
+- `lookup.py`: a `ttl://root.ttl/prefix:Name` reference resolves a term of any file of the root's closure; a bare name finds the one TTL that no other TTL under `--base-dir` imports
+- `locate.py`: `outline`, `where`, `text` and `anchor` print each line range with its file when the closure has more than one file; `header` reads the root
+- `rename.py`: rewrites every file of the closure, never rewrites a file of the closure through `--cite`, and restores every changed file when the closure does not parse after the write
+
+### Fixed
+- `rename.py`: "named by" no longer lists `[` for a statement whose subject is an anonymous `[ ]` block
+
 ## [1.9.0] - 2026-11-17
 
 ### Added

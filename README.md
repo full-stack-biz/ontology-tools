@@ -25,6 +25,9 @@ List all terms in a given namespace prefix to audit coverage.
 ### Renaming a Term
 `scripts/rename.py` renames a term in the TTL, sets its label, and rewrites its `ttl://` and qname citations in the files you name; it lists the other terms that name it, which a `--changed-since` naming check reads next.
 
+### An Ontology Split into Files
+A root file lists its other files with `owl:imports` (`owl:imports <payroc.ttl>`, a path relative to the root). Every script reads the root and every local file it imports, transitively, as one graph: `validate.py` checks the whole closure, `lookup.py` resolves `ttl://root.ttl/prefix:Name` for a term of any file, `locate.py` prints the file of each line range, and `rename.py` rewrites every file of the closure. An `http:` import is not fetched.
+
 ## Quick Start
 
 ### The Problem

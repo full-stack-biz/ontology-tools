@@ -1,0 +1,20 @@
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix ex:   <https://example.org/split#> .
+
+# The root of a split ontology: it imports a.ttl, which imports b.ttl. Every script reads
+# the three files as one graph.
+<https://example.org/split>
+    a owl:Ontology ;
+    owl:versionInfo "1.0.0" ;
+    owl:imports <a.ttl> .
+
+# ══════════════════════════════════════════════════════════════════════════════
+# ROOT
+# ══════════════════════════════════════════════════════════════════════════════
+
+ex:Root
+    a owl:Class ;
+    rdfs:label   "root" ;
+    rdfs:comment "The class the other files' classes specialise." .

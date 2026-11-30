@@ -1,0 +1,19 @@
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix ex:   <https://example.org/split#> .
+
+<https://example.org/split/a>
+    a owl:Ontology ;
+    owl:imports <b.ttl> .
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PART A
+# ══════════════════════════════════════════════════════════════════════════════
+
+# ex:Root is declared in root.ttl: the undeclared-IRI check reads the closure.
+ex:Child
+    a owl:Class ;
+    rdfs:subClassOf ex:Root ;
+    rdfs:label   "child" ;
+    rdfs:comment "A subclass of ex:Root; ex:Leaf specialises it." .

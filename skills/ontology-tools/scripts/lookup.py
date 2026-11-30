@@ -14,6 +14,10 @@ ref formats:
   ttl://filename.ttl/prefix:LocalName     explicit file + term
   prefix:LocalName                         bare name (auto-finds TTL when unique in base-dir)
 
+The file is the root of an owl:imports closure: a term resolves in the root or in any local
+file it imports, transitively, so ttl://root.ttl/prefix:Name names a term of an imported file
+too. A bare name auto-finds the one TTL under base-dir that no other TTL there imports.
+
 Output: all triples for each subject, grouped with blank lines between refs.
 Exit 1 if any ref fails, listing the unresolved ones at the end.
 
@@ -27,6 +31,10 @@ import argparse
 from pathlib import Path
 import rdflib
 from rdflib import RDF, RDFS, OWL
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import closure  # noqa: E402
 
 _XSD_RE = re.compile(r"^http://www\.w3\.org/200\d(?:/\d+)?/XMLSchema#")
 
@@ -80,18 +88,29 @@ def find_ttl(filename: str | None, base: Path) -> tuple[Path | None, str | None]
     if not hits:
         return None, f"❌ No TTL files found under {base}"
     if len(hits) > 1:
-        return None, f"❌ Multiple TTL files — use ttl://filename.ttl/prefix:Name"
+        # The files another one imports are part of its closure: one root left is the ontology.
+        imported = set()
+        for hit in hits:
+            try:
+                _, paths = closure.load(hit)
+            except closure.ClosureError:
+                continue
+            imported |= {p.resolve() for p in paths[1:]}
+        roots = [hit for hit in hits if hit.resolve() not in imported]
+        if len(roots) != 1:
+            return None, f"❌ Multiple TTL files — use ttl://filename.ttl/prefix:Name"
+        return roots[0], None
     return hits[0], None
 
 
 def load_graph(path: Path, cache: dict) -> tuple[rdflib.Graph | None, str | None]:
+    """The graph of the file's owl:imports closure: the file and every local file it imports."""
     if path in cache:
         return cache[path], None
-    g = rdflib.Graph()
     try:
-        g.parse(path, format="turtle")
-    except Exception as e:
-        return None, f"❌ Parse error: {e}"
+        g, _paths = closure.load(path)
+    except closure.ClosureError as e:
+        return None, f"❌ {e}"
     cache[path] = g
     return g, None
 

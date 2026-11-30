@@ -255,6 +255,32 @@ Always use these exact URIs. Copy-paste the block below into every new TTL file:
 
 ---
 
+## An Ontology Split into Files (owl:imports)
+
+A large ontology can be several Turtle files. The root file lists the others in its
+`owl:Ontology` statement; each import is a path relative to the file that writes it:
+
+```turtle
+<https://example.org/domain> a owl:Ontology ;
+    owl:imports <payroc.ttl>, <decisions.ttl> .
+```
+
+Every script takes the root and reads the root and every local file it imports, transitively,
+as one graph:
+
+| Script | On a split ontology |
+|---|---|
+| `validate.py` | checks the whole closure: a term used in one file and declared in another is not undeclared; `--changed-since` diffs every file; the output lists the files |
+| `lookup.py` | `ttl://root.ttl/prefix:Name` resolves a term of any file, so a citation names the root and does not change when a term moves between files; a bare name finds the one TTL that no other TTL in `--base-dir` imports |
+| `list.py`, `ttl2mermaid.py` | list or draw the terms of every file |
+| `locate.py` | `outline`, `where`, `text` and `anchor` print each line range with its file; `header` reads the root; `anchor --file payroc.ttl` chooses the file a new term goes into |
+| `rename.py` | rewrites the term in every file of the closure, and restores every changed file when the closure does not parse after the write |
+
+An import of an `http:` or `https:` IRI is not fetched: the scripts print a note for it. A
+missing local file is an error (exit 1) that names the file and the file that imports it.
+
+---
+
 ## Browsing and Searching the Ontology
 
 **Do not read the whole TTL file to understand its structure or find a term.** Use `list.py` instead.

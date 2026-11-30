@@ -15,6 +15,9 @@ individuals grouped by type — one screen, no RDF syntax.
 With filter: restricts output to terms whose local name or rdfs:label contains
 the filter string (case-insensitive). Each matching term is shown with its
 ttl:// reference so it can be passed directly to lookup.py.
+
+The file is the root of an owl:imports closure: the index lists the terms of the root and of
+every local file it imports, transitively, and each ttl:// reference names the root.
 """
 
 import sys
@@ -23,6 +26,10 @@ import argparse
 from pathlib import Path
 import rdflib
 from rdflib import RDF, RDFS, OWL
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import closure  # noqa: E402
 
 # Normalize XSD namespace variants (2000/01, 2001, etc.) to xsd:
 _XSD_RE = re.compile(r"^http://www\.w3\.org/200\d(?:/\d+)?/XMLSchema#")
@@ -84,11 +91,10 @@ def main():
     if not path.exists():
         print(f"❌ File not found: {path}")
         sys.exit(1)
-    g = rdflib.Graph()
     try:
-        g.parse(path, format="turtle")
-    except Exception as e:
-        print(f"❌ Parse error: {e}")
+        g, _paths = closure.load(path)
+    except closure.ClosureError as e:
+        print(f"❌ {e}")
         sys.exit(1)
 
     filename = path.name
