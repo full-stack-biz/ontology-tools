@@ -50,6 +50,8 @@ class Statement:
     subject: str  # the first token, as written: a qname, <iri> or @prefix
     start: int  # 1-based line of the first token
     end: int  # 1-based line of the closing '.'
+    begin: int  # offset of the first token
+    stop: int  # offset after the closing '.'
 
 
 @dataclass
@@ -67,7 +69,7 @@ def scan(text: str) -> list[Statement]:
     statements = []
     i, n, line = 0, len(text), 1
     depth = 0
-    current = None  # (subject, start)
+    current = None  # (subject, start, begin)
 
     def token_at(j):
         m = re.match(r"(@prefix|@base|PREFIX|BASE|<[^>]*>|[^\s;,.()\[\]]+(?:\.[^\s;,.()\[\]]+)*)", text[j:])
@@ -99,7 +101,7 @@ def scan(text: str) -> list[Statement]:
             i = n if j < 0 else j + 1
         else:
             if current is None:
-                current = (token_at(i), line)
+                current = (token_at(i), line, i)
                 if current[0].startswith("<"):
                     i = text.find(">", i) + 1
                     continue
@@ -108,7 +110,7 @@ def scan(text: str) -> list[Statement]:
             elif c in "])":
                 depth -= 1
             elif c == "." and depth == 0 and (i + 1 >= n or text[i + 1] in " \t\r\n#"):
-                statements.append(Statement(current[0], current[1], line))
+                statements.append(Statement(current[0], current[1], line, current[2], i + 1))
                 current = None
             i += 1
     return statements
@@ -163,10 +165,13 @@ class File:
     sections: list[Section]
 
 
-def read(path) -> File:
-    text = Path(path).read_text(encoding="utf-8")
+def of(path, text: str) -> File:
     statements = scan(text)
     return File(Path(path), text, text.splitlines(), statements, sections(text.splitlines(), statements))
+
+
+def read(path) -> File:
+    return of(path, Path(path).read_text(encoding="utf-8"))
 
 
 def load(path: str) -> tuple[rdflib.Graph, list[File]]:

@@ -10,11 +10,14 @@ description: >-
   emit a Mermaid classDiagram of a scoped part of the ontology; (6) locate —
   the sections, the line range of a term, the terms whose comments match a
   pattern, the prefixes and version, and the line to add a new term after,
-  so a TTL file is never read or edited with grep. Use when
+  so a TTL file is never read or edited with grep; (7) edit — add, change,
+  remove, move, rename, delete or deprecate a term or an axiom, with the comments
+  kept and only the requested triples changed. Use when
   asked to: "validate ontology", "check against ontology", "does this violate
   the ontology", "ontology gap", "audit domain model", "apply ontology to this
   decision", "what's in this ontology", "list ontology terms", "find ontology
-  concept for X", "look up ontology term", "resolve ttl:// reference", or
+  concept for X", "look up ontology term", "resolve ttl:// reference", "edit the
+  ontology", "add a class / property / axiom", "change a cardinality", or
   "draw / visualise / diagram the ontology".
 allowed_tools: ["Read", "Write", "Bash", "Grep"]
 ---
@@ -113,9 +116,8 @@ exactly one `rdfs:label`; a file that does not parse after the write is restored
 
 ### Step 2 — Read and audit the ontology
 
-```
-Read: path/to/ontology.ttl
-```
+Start with `locate.py outline`, then read one section at a time by its line range. An audit of
+the whole ontology reads every section; a question about one term reads only that term.
 
 Check for gaps:
 
@@ -133,7 +135,8 @@ Check for all internal contradictions, unresolved tensions, or claims that don't
 
 ### Step 3 — Fix and re-validate
 
-After every TTL edit:
+Fix a statement with `edit.py` and a name with `rename.py` — see "Editing the Ontology". After
+every TTL edit:
 
 ```bash
 uv run "$SKILLS_DIR/scripts/validate.py" path/to/ontology.ttl
@@ -147,13 +150,12 @@ Exit code 0 = syntactically valid. Re-read the edited section to confirm semanti
 
 Use when evaluating proposed code, schema, architecture, or implementation choices against what the ontology declares.
 
-### Step 1 — Read the ontology
+### Step 1 — Read the relevant part of the ontology
 
-```
-Read: path/to/ontology.ttl
-```
+List the terms with `list.py`, find what the ontology says about the subject with `locate.py text`,
+and read each class with `lookup.py <term> --closure`. Do not read the whole file.
 
-Parse three sections:
+Look at three kinds of term:
 - **Named invariants** — `*:Inv_*` instances with `rdfs:comment`. Always check on domain-path changes.
 - **Structural axioms** — `rdfs:subClassOf`, `owl:Restriction`, `rdfs:range`, `rdfs:domain`.
 - **Type classifications** — named individuals typed as enumerations.
@@ -275,6 +277,7 @@ as one graph:
 | `list.py`, `ttl2mermaid.py` | list or draw the terms of every file |
 | `locate.py` | `outline`, `where`, `text` and `anchor` print each line range with its file; `header` reads the root; `anchor --file payroc.ttl` chooses the file a new term goes into |
 | `rename.py` | rewrites the term in every file of the closure, and restores every changed file when the closure does not parse after the write |
+| `edit.py` | changes a term in the file that states it; `insert` and `move` choose the file with `--file`, `--section` or `--after` |
 
 An import of an `http:` or `https:` IRI is not fetched: the scripts print a note for it. A
 missing local file is an error (exit 1) that names the file and the file that imports it.
@@ -337,6 +340,58 @@ A term is a qname, a full IRI or a `ttl://file.ttl/prefix:Name` reference. A sec
 banner comment line of `═` or `=` characters followed by a comment line with its title. `where`
 exits 1 when a term is not the subject of any statement. Use `lookup.py` for a term's triples,
 `locate.py` for where they are.
+
+---
+
+## Editing the Ontology (edit.py)
+
+**Change a statement with `edit.py` and a name with `rename.py`.** Do not use a text editor, which
+does not check what changed, or a library that writes the whole file again (rdflib, ROBOT), which
+loses the `#` comments and the sections. `edit.py` changes only the text of the statement. Before
+it writes, it compares the triples with the ones before the edit. When anything but the requested
+change differs, it exits 1 and writes nothing.
+
+| Change | Command |
+|---|---|
+| State one more object (a label, a superclass, a restriction) | `edit.py add <file> <term> <property> <object>` |
+| Replace an object | `edit.py set <file> <term> <property> <object> [--old <object>]` |
+| Remove an object, or every object of a property | `edit.py remove <file> <term> <property> [<object>]` |
+| Add new terms or axioms | `edit.py insert <file> --after <term>`, `--section <part of title>` or `--file <file>`, with the Turtle on stdin |
+| Rewrite one statement, such as a class axiom | `edit.py replace <file> <target>`, with the Turtle on stdin |
+| Delete a term, or one statement | `edit.py delete <file> <target>` |
+| Move a term to another section or file, with its comment lines | `edit.py move <file> <target> --after`, `--section` or `--file` |
+| Deprecate a term | `edit.py deprecate <file> <term> --by <term>` |
+
+```bash
+R='[ a owl:Restriction ; owl:onProperty ex:shipsTo ; owl:%s 1 ]'
+uv run "$SKILLS_DIR/scripts/edit.py" set docs/domain.ttl ex:Order rdfs:subClassOf \
+  "$(printf "$R" cardinality)" --old "$(printf "$R" maxCardinality)" --dry-run
+# → - ex:Order rdfs:subClassOf [ … owl:maxCardinality "1"^^xsd:integer … ]
+#   + ex:Order rdfs:subClassOf [ … owl:cardinality "1"^^xsd:integer … ]
+
+uv run "$SKILLS_DIR/scripts/edit.py" set docs/domain.ttl ex:Order rdfs:comment --text - <<'TEXT'
+One purchase, with "quotes" that need no escape.
+TEXT
+
+uv run "$SKILLS_DIR/scripts/edit.py" replace docs/domain.ttl domain.ttl:59 <<'TTL'
+[ a owl:AllDisjointClasses ; owl:members ( ex:Customer ex:Supplier ex:Warehouse ) ] .
+TTL
+```
+
+- `<file>` is the root of the ontology; the term is changed in the file that states it.
+- An object is Turtle with the prefixes of that file, so a string has its own quotes:
+  `'"a label"'`. With `--text` it is plain text. `-` reads it from stdin.
+- A restriction in `--old` or `remove` matches by its content, not by its spaces or order.
+- A `<target>` is a term or `file.ttl:LINE`, the way to name an anonymous axiom. Get the line from
+  `locate.py` or from the output of a `delete` that was refused; it changes after each edit.
+- `delete` refuses a term that another statement uses, and lists the statements that name it.
+- Read the printed `-` and `+` triples: they are the whole effect. `--dry-run` also prints the
+  text diff and writes nothing.
+- A new `@prefix` line is the one thing to write in the header with the Edit tool.
+
+The check proves that the edit did what was asked, not that the ontology is still consistent.
+Run `validate.py` after the edits, and read `lookup.py <term> --closure` for the axioms around a
+changed class.
 
 ---
 

@@ -1,0 +1,41 @@
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix ex:   <https://example.org/edit#> .
+
+<https://example.org/edit>
+    a owl:Ontology ;
+    owl:imports <part.ttl> .
+
+# ══════════════════════════════════════════════════════════════════════════════
+# CLASSES
+# ══════════════════════════════════════════════════════════════════════════════
+
+ex:Payment
+    a owl:Class ;
+    # Changed by the label cases; the text has a ; and a , and a . in it.
+    rdfs:label   "payment" ; # the short name
+    rdfs:comment "Money; a charge, or a refund. See ex:Wallet." .
+
+# The comment of ex:Wallet moves with it.
+ex:Wallet
+    a owl:Class ;
+    rdfs:label "wallet" .
+
+ex:Unused a owl:Class ; rdfs:label "unused" .
+
+[ a owl:AllDisjointClasses ; owl:members ( ex:Payment ex:Wallet ) ] .
+
+# ══════════════════════════════════════════════════════════════════════════════
+# CARDINALITY
+# ══════════════════════════════════════════════════════════════════════════════
+
+ex:Payment rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty ex:amount ; owl:cardinality 1 ] ,
+    # Why the state is exactly one.
+    [ a owl:Restriction ; owl:onProperty ex:state  ; owl:cardinality 1 ] , # state
+    [ a owl:Restriction ; owl:onProperty ex:wallet ; owl:maxCardinality 1 ] .
+
+ex:amount a owl:DatatypeProperty ; rdfs:label "amount" .
+ex:state a owl:ObjectProperty ; rdfs:label "state" .
+ex:wallet a owl:ObjectProperty ; rdfs:label "wallet of" .

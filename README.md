@@ -25,6 +25,9 @@ List all terms in a given namespace prefix to audit coverage.
 ### Renaming a Term
 `scripts/rename.py` renames a term in the TTL, sets its label, and rewrites its `ttl://` and qname citations in the files you name; it lists the other terms that name it, which a `--changed-since` naming check reads next.
 
+### Editing Statements and Terms
+`scripts/edit.py` adds, sets or removes one statement, inserts, replaces, moves, deletes or deprecates a term or an anonymous axiom, and keeps the comments and the layout. It writes only when the triples after the edit are the ones before it with exactly the requested change; `delete` refuses a term that is still used; `--dry-run` shows the triples and the text diff.
+
 ### An Ontology Split into Files
 A root file lists its other files with `owl:imports` (`owl:imports <payroc.ttl>`, a path relative to the root). Every script reads the root and every local file it imports, transitively, as one graph: `validate.py` checks the whole closure, `lookup.py` resolves `ttl://root.ttl/prefix:Name` for a term of any file, `locate.py` prints the file of each line range, and `rename.py` rewrites every file of the closure. An `http:` import is not fetched.
 
@@ -58,6 +61,7 @@ The skill activates when you ask Claude to:
 - "Does this violate the ontology?"
 - "Ontology gap / ontology review"
 - "Audit the domain model"
+- "Add this class / change this cardinality in the ontology"
 
 ## Usage Scenarios
 
@@ -147,7 +151,7 @@ Overall: `✅ COMPLIANT` / `⚠️ PARTIAL` (gaps/mismatches only) / `❌ FAIL` 
 
 ## Version
 
-**1.0.0** — Initial release.
+See [CHANGELOG.md](CHANGELOG.md); the current version is in `.claude-plugin/plugin.json`.
 
 ## License
 

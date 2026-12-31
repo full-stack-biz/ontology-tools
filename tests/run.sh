@@ -253,6 +253,92 @@ out="$(uv run "$scripts/validate.py" "$tmp/broken.ttl" 2>&1)"; rc=$?
 expect_line "imported file not found" "$out"
 rm -rf "$tmp"
 
+echo "edit.py:"
+tmp="$(mktemp -d)"
+root="$tmp/root.ttl"
+part="$tmp/part.ttl"
+fresh() { cp "$here/fixtures/edit/"*.ttl "$tmp"/; }
+edit() { out="$(uv run "$scripts/edit.py" "$@" 2>&1)"; rc=$?; }
+edit_ok() { local name="$1"; shift; edit "$@"; [ "$rc" -eq 0 ] && pass "$name" || fail "$name — got $rc: $out"; }
+# An error exits 1 and leaves both files as they were.
+edit_refused() {
+    local name="$1" want="$2" was; shift 2
+    was="$(cat "$root" "$part")"
+    edit "$@"
+    if [ "$rc" -eq 1 ] && [ "$was" = "$(cat "$root" "$part")" ]; then pass "$name exits 1, nothing written"; else fail "$name — got $rc: $out"; fi
+    expect_line "$want" "$out"
+}
+restriction() { printf '[ a owl:Restriction ; owl:onProperty ex:%s ; owl:%s 1 ]' "$1" "$2"; }
+
+fresh
+edit_ok "set replaces a label" set "$root" ex:Payment rdfs:label '"charge"'
+expect_line 'ex:Payment rdfs:label "payment"' "$out"
+expect_line '+ ex:Payment rdfs:label "charge"' "$out"
+changed="$(diff "$here/fixtures/edit/root.ttl" "$root" | grep -c '^[<>]')"
+[ "$changed" -eq 2 ] && pass "set changes one line" || fail "set changes one line — got $changed"
+expect_line 'rdfs:label   "charge" ; # the short name' "$(cat "$root")"
+
+edit_ok "add states a new property" add "$root" ex:Wallet rdfs:comment --text 'A "store"; of money.'
+expect_line 'rdfs:comment "A \"store\"; of money." .' "$(cat "$root")"
+out="$(printf 'two\nlines' | uv run "$scripts/edit.py" add "$root" ex:Unused rdfs:comment --text - 2>&1)"
+expect_line 'rdfs:comment "two\nlines" .' "$(cat "$root")"
+edit_ok "add states one more object" add "$root" ex:Card rdfs:subClassOf ex:Wallet
+expect_line 'rdfs:subClassOf ex:Wallet .' "$(cat "$part")"   # the file that states the term
+edit_ok "add an axiom to a list of axioms" add "$root" ex:Payment rdfs:subClassOf "$(restriction card maxCardinality)"
+expect_line "    $(restriction card maxCardinality) ." "$(cat "$root")"
+edit_refused "add of a stated triple" "already stated" add "$root" ex:Payment rdfs:subClassOf "$(restriction amount cardinality)"
+
+fresh
+edit_ok "set --old replaces one axiom" set "$root" ex:Payment rdfs:subClassOf "$(restriction state maxCardinality)" --old "$(restriction state cardinality)"
+expect_line "$(restriction state maxCardinality) , # state" "$(cat "$root")"
+edit_refused "set of one of several" "choose one with --old" set "$root" ex:Payment rdfs:subClassOf ex:Card
+edit_ok "remove the last axiom" remove "$root" ex:Payment rdfs:subClassOf "$(restriction wallet maxCardinality)"
+expect_line "# state" "$(cat "$root")"                      # the comment of the axiom before it
+edit_ok "remove an axiom in the middle" remove "$root" ex:Payment rdfs:subClassOf "$(restriction state maxCardinality)"
+expect_absent "Why the state" "$(cat "$root")"              # its own comment goes with it
+edit_ok "remove a property" remove "$root" ex:Payment rdfs:label
+expect_absent "Changed by the label" "$(cat "$root")"
+edit_ok "remove the last property" remove "$root" ex:Payment rdfs:comment
+edit_refused "remove of an absent triple" "not stated" remove "$root" ex:Payment rdfs:label
+
+fresh
+out="$(printf 'ex:Refund\n    a owl:Class ;\n    rdfs:label "refund" .\n' | uv run "$scripts/edit.py" insert "$root" --section part 2>&1)"
+expect_line "+ ex:Refund a owl:Class" "$out"
+expect_line "ex:Refund" "$(cat "$part")"
+out="$(printf 'ex:Refund a owl:Class .\n' | uv run "$scripts/edit.py" insert "$root" --after ex:Wallet 2>&1)"
+expect_line "already a subject: ex:Refund" "$out"
+line="$(grep -n AllDisjointClasses "$root" | cut -d: -f1)"
+out="$(printf '[ a owl:AllDisjointClasses ; owl:members ( ex:Payment ex:Wallet ex:Card ) ] .\n' | uv run "$scripts/edit.py" replace "$root" "root.ttl:$line" 2>&1)"
+expect_line "+ [ a owl:AllDisjointClasses ; owl:members ( ex:Payment ex:Wallet ex:Card ) ]" "$out"
+out="$(printf 'ex:Other a owl:Class .\n' | uv run "$scripts/edit.py" replace "$root" ex:Wallet 2>&1)"
+expect_line "another subject" "$out"
+
+edit_refused "delete of a term in use" "still used" delete "$root" ex:Wallet
+expect_line "AllDisjointClasses" "$(sed -n "${line}p" "$root")"
+expect_line "root.ttl:" "$out"                              # where it is used
+edit_ok "delete of an unused term" delete "$root" ex:Unused
+expect_absent "ex:Unused" "$(cat "$root")"
+edit_ok "delete of an axiom by its line" delete "$root" "root.ttl:$(grep -n AllDisjointClasses "$root" | cut -d: -f1)"
+expect_absent "AllDisjointClasses" "$(cat "$root")"
+
+edit_ok "move to another file" move "$root" ex:Wallet --file part.ttl
+expect_absent "The comment of ex:Wallet" "$(cat "$root")"
+expect_line "The comment of ex:Wallet" "$(cat "$part")"
+edit_ok "deprecate" deprecate "$root" ex:Wallet --by ex:Card
+expect_line "owl:deprecated true" "$(cat "$part")"
+expect_line "<http://purl.org/dc/terms/isReplacedBy> ex:Card" "$(cat "$part")"   # no dcterms: prefix there
+
+edit_refused "an unknown prefix" "not Turtle with the prefixes" add "$root" ex:Payment rdfs:seeAlso nope:X
+edit_refused "an object that states more" "not one object" add "$root" ex:Payment rdfs:seeAlso 'ex:Card ; rdfs:label "x"'
+edit_refused "an object that ends in a comment" "nothing written" add "$root" ex:Payment rdfs:seeAlso 'ex:Card # note'
+edit_refused "an import of a missing file" "restored" add "$root" '<https://example.org/edit>' owl:imports '<missing.ttl>'
+was="$(cat "$root" "$part")"
+edit_ok "--dry-run" set "$root" ex:Payment rdfs:label '"dry"' --dry-run
+expect_line "would change" "$out"
+[ "$was" = "$(cat "$root" "$part")" ] && pass "--dry-run writes nothing" || fail "--dry-run writes nothing"
+out="$(uv run "$scripts/validate.py" "$root" 2>&1)" && pass "the edited files parse" || fail "the edited files parse: $out"
+rm -rf "$tmp"
+
 echo
 if [ "$failures" -eq 0 ]; then
     echo "all checks pass"

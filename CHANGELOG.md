@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-12-31
+
+### Added
+- `scripts/edit.py`: edits statements in place, with the comments and the layout kept — `add`, `set` (`--old` chooses one of several objects), `remove`, `insert`, `replace`, `delete`, `move` and `deprecate`; `--text` takes a plain string, `-` reads stdin; `FILE.ttl:LINE` names an anonymous axiom; a restriction matches by its content. Before the write, the triples after the edit are compared with the ones before it, less those removed, plus those added; any other difference exits 1 with nothing written. `delete` refuses a term that is still used. `--dry-run` prints the triples and a text diff
+- `tests/fixtures/edit/` and `tests/run.sh` cases for `edit.py`
+- `SKILL.md`: "Editing the Ontology (edit.py)"
+
+### Changed
+- `locate.py`: a scanned statement has its character offsets
+- `SKILL.md`: the two workflows read the ontology by section and term with the scripts, not the whole file
+
+### Fixed
+- `README.md`: the version section said 1.0.0; it now refers to the changelog
+
 ## [1.10.0] - 2026-11-30
 
 ### Added
